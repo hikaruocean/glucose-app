@@ -120,6 +120,19 @@ class GlucoseStore(private val context: Context) {
         data object NoPending : SubmitResult()
     }
 
+    /** 同一天同一時段是否已有紀錄（排除自己）。 */
+    fun findDuplicate(meal: String, date: String, excludeId: String? = null): Record? =
+        load().records.find {
+            it.meal == meal &&
+                it.mealTime.length >= 10 &&
+                it.mealTime.substring(0, 10) == date &&
+                it.id != excludeId
+        }
+
+    /** 某天的所有紀錄（今天打卡列用）。 */
+    fun recordsForDate(date: String): List<Record> =
+        load().records.filter { it.mealTime.length >= 10 && it.mealTime.substring(0, 10) == date }
+
     /** 送出：同一天同一時段只能一筆。 */
     fun submit(glucose: Int): SubmitResult {
         val data = load()
@@ -166,18 +179,65 @@ class GlucoseStore(private val context: Context) {
         }
     }
 
-    fun updateRecord(id: String, glucose: Int, mealTime: String) {
-        val data = load()
-        val old = data.records.find { it.id == id }
-        save(data.copy(records = data.records.map {
-            if (it.id == id) it.copy(glucose = glucose, mealTime = mealTime) else it
-        }))
-        if (old != null) {
-            ReminderScheduler.cancelForRecord(context, id)
-            val updated = data.records.find { it.id == id }
-            if (updated != null) ReminderScheduler.scheduleForRecord(context, updated)
-        }
+    sealed class UpdateResult {
+        data class Updated(val record: Record) : UpdateResult()
+        data class Duplicate(val record: Record) : UpdateResult()
+        data object NotFound : UpdateResult()
     }
+
+    /**
+     * 編輯紀錄：可改時段、用餐時間、測量時間、血糖。
+     * 同一天同一時段已有別筆紀錄時回傳 Duplicate（對應 web 的 conflict）。
+     */
+    fun updateRecord(
+        id: String,
+        glucose: Int,
+        meal: String,
+        mealTime: String,
+        measurementTime: String,
+    ): UpdateResult {
+        val data = load()
+        val old = data.records.find { it.id == id } ?: return UpdateResult.NotFound
+        val date = mealTime.substring(0, 10)
+        val conflict = data.records.find {
+            it.id != id && it.meal == meal &&
+                it.mealTime.length >= 10 && it.mealTime.substring(0, 10) == date
+        }
+        if (conflict != null) return UpdateResult.Duplicate(conflict)
+        val updated = old.copy(
+            glucose = glucose,
+            meal = meal,
+            mealTime = mealTime,
+            measurementTime = measurementTime,
+        )
+        save(data.copy(records = data.records.map { if (it.id == id) updated else it }))
+        ReminderScheduler.cancelForRecord(context, id)
+        ReminderScheduler.scheduleForRecord(context, updated)
+        return UpdateResult.Updated(updated)
+    }
+
+    /** 替已送出的紀錄加照片（最多 MAX_PHOTOS 張）。 */
+    fun addRecordPhoto(recordId: String, source: Uri): Photo? {
+        val data = load()
+        val record = data.records.find { it.id == recordId } ?: return null
+        if (record.photos.size >= MAX_PHOTOS) return null
+        val photo = compressToFiles(source) ?: return null
+        val updated = record.copy(photos = record.photos + photo)
+        save(data.copy(records = data.records.map { if (it.id == recordId) updated else it }))
+        return photo
+    }
+
+    /** 刪除已送出紀錄的一張照片（檔案一併刪除）。 */
+    fun removeRecordPhoto(recordId: String, photoId: String) {
+        val data = load()
+        val record = data.records.find { it.id == recordId } ?: return
+        val updated = record.copy(photos = record.photos.filterNot { it.id == photoId })
+        save(data.copy(records = data.records.map { if (it.id == recordId) updated else it }))
+        deletePhotoFiles(photoId)
+    }
+
+    /** 重新載入某筆紀錄（編輯弹窗同步用）。 */
+    fun recordById(id: String): Record? = load().records.find { it.id == id }
 
     fun deleteRecord(id: String) {
         val data = load()

@@ -68,13 +68,6 @@ class WeeklyViewModel(private val store: GlucoseStore) : ViewModel() {
         _selectedDate.value = date
     }
 
-    fun updateRecord(id: String, glucose: Int, mealTime: String) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { store.updateRecord(id, glucose, mealTime) }
-            reload()
-        }
-    }
-
     fun deleteRecord(id: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.deleteRecord(id) }

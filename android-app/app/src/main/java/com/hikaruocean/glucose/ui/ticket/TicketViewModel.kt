@@ -23,7 +23,14 @@ data class TicketUiState(
     /** 非 null 時表示這張單是舊日期建立的，要問使用者繼續還是作廢。 */
     val oldTicketDate: String? = null,
     val submitted: Record? = null,
+    /** 即時偵測：所选時段＋日期已有紀錄（banner＋停用送出）。 */
     val duplicateRecord: Record? = null,
+    /** 送出時才撞到的重複（最後防線 dialog）。 */
+    val submitDuplicateRecord: Record? = null,
+    /** 今天四時段的紀錄（打卡列用）。 */
+    val todayRecords: List<Record> = emptyList(),
+    /** 今天是哪一天（yyyy-MM-dd）。 */
+    val today: String = "",
     val busy: Boolean = false,
     val glucoseInput: String = "",
 )
@@ -48,6 +55,7 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
                     oldTicketDate = if (createdDate != today && createdDate.isNotEmpty()) createdDate else null,
                 )
             }
+            refreshDerived()
         }
     }
 
@@ -62,7 +70,27 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
                     photos = pending.photos,
                 )
             }
+            refreshDerived()
         }
+    }
+
+    /** 重算今天打卡列與即時重複偵測。 */
+    private suspend fun refreshDerived() {
+        val s = _state.value
+        val today = withContext(Dispatchers.IO) { store.today() }
+        val todayRecords = withContext(Dispatchers.IO) { store.recordsForDate(today) }
+        val mealDate = s.mealTime?.takeIf { it.length >= 10 }?.substring(0, 10) ?: today
+        val duplicate = s.meal?.let { meal ->
+            withContext(Dispatchers.IO) { store.findDuplicate(meal, mealDate) }
+        }
+        _state.update {
+            it.copy(today = today, todayRecords = todayRecords, duplicateRecord = duplicate)
+        }
+    }
+
+    /** 編輯／刪除紀錄後呼叫，刷新打卡列與重複偵測。 */
+    fun refreshAfterEdit() {
+        viewModelScope.launch { refreshDerived() }
     }
 
     fun setMeal(meal: String) {
@@ -109,10 +137,12 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { store.submit(glucose) }
             when (result) {
-                is GlucoseStore.SubmitResult.Success ->
+                is GlucoseStore.SubmitResult.Success -> {
                     _state.update { it.copy(submitted = result.record) }
+                    refreshDerived() // 成功畫面也要显示今天的打卡列
+                }
                 is GlucoseStore.SubmitResult.Duplicate ->
-                    _state.update { it.copy(duplicateRecord = result.record) }
+                    _state.update { it.copy(submitDuplicateRecord = result.record) }
                 GlucoseStore.SubmitResult.NoPending -> Unit
             }
         }
@@ -135,13 +165,40 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
                     mealTime = null,
                     mealTimeManual = false,
                     photos = emptyList(),
+                    glucoseInput = "",
+                    submitDuplicateRecord = null,
                 )
             }
+            refreshDerived()
         }
     }
 
+    /** 关闭「送出时撞到重复」的 dialog（即时 banner 不受影响）。 */
     fun dismissDuplicate() {
-        _state.update { it.copy(duplicateRecord = null) }
+        _state.update { it.copy(submitDuplicateRecord = null) }
+    }
+
+    /** 丟棄這張單：照片一併刪除，重新開始。 */
+    fun discardTicket() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.discardPending()
+                store.ensurePending()
+            }
+            _state.update {
+                it.copy(
+                    meal = null,
+                    mealTime = null,
+                    mealTimeManual = false,
+                    photos = emptyList(),
+                    glucoseInput = "",
+                    duplicateRecord = null,
+                    submitDuplicateRecord = null,
+                    oldTicketDate = null,
+                )
+            }
+            refreshDerived()
+        }
     }
 
     /** 週報補登：開一張預選時段＋日期的單。 */
@@ -149,7 +206,12 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.startBackfill(meal, date) }
             _state.update {
-                it.copy(submitted = null, glucoseInput = "", oldTicketDate = null)
+                it.copy(
+                    submitted = null,
+                    glucoseInput = "",
+                    oldTicketDate = null,
+                    submitDuplicateRecord = null,
+                )
             }
             syncFromStore()
         }
@@ -158,7 +220,13 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
     fun startNewTicket() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.ensurePending() }
-            _state.update { it.copy(submitted = null, glucoseInput = "") }
+            _state.update {
+                it.copy(
+                    submitted = null,
+                    glucoseInput = "",
+                    submitDuplicateRecord = null,
+                )
+            }
             syncFromStore()
         }
     }

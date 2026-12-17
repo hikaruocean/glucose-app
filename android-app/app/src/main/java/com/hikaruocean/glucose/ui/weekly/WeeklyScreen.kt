@@ -14,11 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +24,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +32,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,19 +43,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.hikaruocean.glucose.GlucoseApp
 import com.hikaruocean.glucose.data.GlucoseStore
 import com.hikaruocean.glucose.data.MealCatalog
-import com.hikaruocean.glucose.data.Photo
 import com.hikaruocean.glucose.data.Record
-import com.hikaruocean.glucose.ui.ticket.MealTimeDialog
+import com.hikaruocean.glucose.ui.common.PhotoLightbox
+import com.hikaruocean.glucose.ui.common.RecordEditorDialog
 import com.hikaruocean.glucose.ui.ticket.formatDisplay
 import java.text.SimpleDateFormat
 import java.time.LocalDate
@@ -243,16 +237,19 @@ fun WeeklyScreen(
         }
     }
 
-    // ---- 編輯 ----
+    // ---- 編輯（完整編輯器：時段／時間／血糖／照片／刪除） ----
     editingRecord?.let { record ->
-        EditRecordDialog(
-            record = record,
-            onDismiss = { editingRecord = null },
-            onSave = { glucose, mealTime ->
-                viewModel.updateRecord(record.id, glucose, mealTime)
-                editingRecord = null
-            },
-        )
+        key(record.id) {
+            RecordEditorDialog(
+                record = record,
+                store = store,
+                onDismiss = { editingRecord = null },
+                onSaved = {
+                    viewModel.reload()
+                    editingRecord = null
+                },
+            )
+        }
     }
 
     // ---- 刪除確認 ----
@@ -421,135 +418,6 @@ private fun StatCard(meal: String, values: List<Int>, modifier: Modifier = Modif
                     "${values.size} 筆",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** 编辑弹窗：改血糖值＋时间。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EditRecordDialog(
-    record: Record,
-    onDismiss: () -> Unit,
-    onSave: (glucose: Int, mealTime: String) -> Unit,
-) {
-    var glucoseInput by remember { mutableStateOf(record.glucose.toString()) }
-    var mealTime by remember { mutableStateOf(record.mealTime) }
-    var showTimePicker by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("編輯 ${MealCatalog.label(record.meal)}記錄") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = glucoseInput,
-                    onValueChange = { input ->
-                        if (input.length <= 3 && input.all { it.isDigit() }) {
-                            glucoseInput = input
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    label = { Text("血糖值 mg/dL") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = { showTimePicker = true }) {
-                    Text("🕐 ${MealCatalog.timeWord(record.meal)}時間 ${formatDisplay(mealTime)}")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val glucose = glucoseInput.toIntOrNull()
-                    if (glucose != null && glucose > 0) {
-                        onSave(glucose, mealTime)
-                    }
-                },
-                enabled = (glucoseInput.toIntOrNull() ?: 0) > 0,
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-
-    if (showTimePicker) {
-        MealTimeDialog(
-            initial = mealTime,
-            onDismiss = { showTimePicker = false },
-            onConfirm = { date, time ->
-                mealTime = "$date $time:00"
-                showTimePicker = false
-            },
-        )
-    }
-}
-
-/** 全 screen 照片放大，可左右滑。 */
-@Composable
-private fun PhotoLightbox(
-    photos: List<Photo>,
-    startIndex: Int,
-    caption: String,
-    store: GlucoseStore,
-    onDismiss: () -> Unit,
-) {
-    val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0))) {
-        photos.size
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black),
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AsyncImage(
-                        model = store.photoFile(photos[page].id, full = true),
-                        contentDescription = caption,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-            // 標題列
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    caption,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onDismiss) {
-                    Text("✕ 關閉", color = Color.White)
-                }
-            }
-            if (photos.size > 1) {
-                Text(
-                    "${pagerState.currentPage + 1} / ${photos.size}",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 24.dp),
                 )
             }
         }
