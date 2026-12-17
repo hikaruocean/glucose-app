@@ -1,6 +1,5 @@
 package com.hikaruocean.glucose.ui.ticket
 
-import android.graphics.Paint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -48,9 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -658,32 +661,20 @@ private fun Modifier.dashedBorder(
     color: Color,
     cornerRadius: Dp,
 ): Modifier = drawBehind {
-    val strokeColor = android.graphics.Color.argb(
-        (color.alpha * 255).toInt(),
-        (color.red * 255).toInt(),
-        (color.green * 255).toInt(),
-        (color.blue * 255).toInt(),
+    val strokePx = width.toPx()
+    val stroke = Stroke(
+        width = strokePx,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
     )
-    val paint = Paint().apply {
-        isAntiAlias = true
-        style = Paint.Style.STROKE
-        strokeWidth = width.toPx()
-        this.color = strokeColor
-        pathEffect = android.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-    }
-    val inset = width.toPx() / 2f
-    val radiusPx = cornerRadius.toPx()
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawRoundRect(
-            inset,
-            inset,
-            size.width - inset,
-            size.height - inset,
-            radiusPx,
-            radiusPx,
-            paint,
-        )
-    }
+    val inset = strokePx / 2f
+    val radius = CornerRadius((cornerRadius.toPx() - inset).coerceAtLeast(0f))
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - strokePx, size.height - strokePx),
+        cornerRadius = radius,
+        style = stroke,
+    )
 }
 
 // ---------------------------------------------------------------------------
