@@ -75,10 +75,14 @@ data class PendingTicket(
     }
 
     companion object {
+        /** Android org.json 的 optString 對 JSON null 會回傳字串 "null"，要先擋 isNull。 */
+        private fun JSONObject.optStringOrNull(name: String): String? =
+            if (isNull(name)) null else optString(name, "").ifEmpty { null }
+
         fun fromJson(o: JSONObject): PendingTicket = PendingTicket(
             id = o.getString("id"),
-            meal = o.optString("meal").ifEmpty { null },
-            mealTime = o.optString("meal_time").ifEmpty { null },
+            meal = o.optStringOrNull("meal"),
+            mealTime = o.optStringOrNull("meal_time"),
             mealTimeManual = o.optBoolean("meal_time_manual", false),
             createdAt = o.optString("created_at", ""),
             photos = o.optJSONArray("photos")?.let { arr ->
