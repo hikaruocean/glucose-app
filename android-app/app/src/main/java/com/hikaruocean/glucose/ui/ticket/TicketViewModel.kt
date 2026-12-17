@@ -25,7 +25,7 @@ data class TicketUiState(
     val submitted: Record? = null,
     /** 即時偵測：所选時段＋日期已有紀錄（banner＋停用送出）。 */
     val duplicateRecord: Record? = null,
-    /** 送出時才撞到的重複（最後防線 dialog）。 */
+    /** 送出時才撞到的重複（banner＋toast，最後防線）。 */
     val submitDuplicateRecord: Record? = null,
     /** 今天四時段的紀錄（打卡列用）。 */
     val todayRecords: List<Record> = emptyList(),
@@ -33,6 +33,8 @@ data class TicketUiState(
     val today: String = "",
     val busy: Boolean = false,
     val glucoseInput: String = "",
+    /** 照片匯入中（對應 web uploading：送出鍵顯示「照片上傳中…」）。 */
+    val uploading: Boolean = false,
 )
 
 class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
@@ -94,8 +96,11 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
     }
 
     fun setMeal(meal: String) {
+        if (_state.value.meal == meal) return // web selectTicketMeal：同時段不重存
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.setMeal(meal) }
+            // web：換時段會清掉送出時撞到的重複（duplicateError = null）
+            _state.update { it.copy(submitDuplicateRecord = null) }
             syncFromStore()
         }
     }
@@ -103,23 +108,34 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
     fun setMealTime(date: String, time: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.setMealTime("$date $time:00") }
+            _state.update { it.copy(submitDuplicateRecord = null) }
             syncFromStore()
         }
     }
 
-    fun addPhotos(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        _state.update { it.copy(busy = true) }
-        viewModelScope.launch {
+    /**
+     * 匯入照片，回傳實際新增張數。
+     * suspend：呼叫端（TicketScreen）可以 await 結果再決定 toast／刪暫存檔，
+     * 且上限以 IO 執行緒內讀到的 pending 為準，不會和 state 競態。
+     */
+    suspend fun addPhotos(uris: List<Uri>): Int {
+        if (uris.isEmpty()) return 0
+        _state.update { it.copy(uploading = true) }
+        val added = try {
             withContext(Dispatchers.IO) {
-                for (uri in uris) {
-                    if (_state.value.photos.size >= GlucoseStore.MAX_PHOTOS) break
-                    store.addPhoto(uri)
+                val existing = store.load().pending?.photos?.size ?: 0
+                val remaining = (GlucoseStore.MAX_PHOTOS - existing).coerceAtLeast(0)
+                var count = 0
+                for (uri in uris.take(remaining)) {
+                    if (store.addPhoto(uri) != null) count++
                 }
+                count
             }
-            _state.update { it.copy(busy = false) }
-            syncFromStore()
+        } finally {
+            _state.update { it.copy(uploading = false) }
         }
+        syncFromStore()
+        return added
     }
 
     fun setGlucoseInput(value: String) {
@@ -135,7 +151,9 @@ class TicketViewModel(private val store: GlucoseStore) : ViewModel() {
 
     fun submit(glucose: Int) {
         viewModelScope.launch {
+            _state.update { it.copy(busy = true) } // web：送出中禁止再按
             val result = withContext(Dispatchers.IO) { store.submit(glucose) }
+            _state.update { it.copy(busy = false) }
             when (result) {
                 is GlucoseStore.SubmitResult.Success -> {
                     _state.update { it.copy(submitted = result.record) }
