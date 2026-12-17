@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -27,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -113,30 +115,28 @@ fun WebBackground(modifier: Modifier = Modifier) {
     )
 }
 
-private fun Modifier.drawPageGradients(): Modifier = this.then(
-    androidx.compose.ui.draw.drawBehind {
-        val w = size.width
-        val h = size.height
-        // radial-gradient(circle at 12% 4%, rgba(242,123,174,.16), transparent 34%)
-        val r1 = hypot(w * 0.88f, h * 0.96f) * 0.55f
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x29F27BAE), Color(0x00F27BAE)),
-                center = Offset(w * 0.12f, h * 0.04f),
-                radius = r1,
-            ),
-        )
-        // radial-gradient(circle at 88% 0%, rgba(167,139,250,.14), transparent 32%)
-        val r2 = hypot(w * 0.12f, h) * 0.55f
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x24A78BFA), Color(0x00A78BFA)),
-                center = Offset(w * 0.88f, 0f),
-                radius = r2,
-            ),
-        )
-    }
-)
+private fun Modifier.drawPageGradients(): Modifier = drawBehind {
+    val w = size.width
+    val h = size.height
+    // radial-gradient(circle at 12% 4%, rgba(242,123,174,.16), transparent 34%)
+    val r1 = hypot(w * 0.88f, h * 0.96f) * 0.55f
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x29F27BAE), Color(0x00F27BAE)),
+            center = Offset(w * 0.12f, h * 0.04f),
+            radius = r1,
+        ),
+    )
+    // radial-gradient(circle at 88% 0%, rgba(167,139,250,.14), transparent 32%)
+    val r2 = hypot(w * 0.12f, h) * 0.55f
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x24A78BFA), Color(0x00A78BFA)),
+            center = Offset(w * 0.88f, 0f),
+            radius = r2,
+        ),
+    )
+}
 
 // ---------------------------------------------------------------------------
 // 卡片（對應 .card）

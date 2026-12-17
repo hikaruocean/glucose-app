@@ -53,7 +53,6 @@ import com.hikaruocean.glucose.data.GlucoseStore
 import com.hikaruocean.glucose.data.MealCatalog
 import com.hikaruocean.glucose.data.Record
 import com.hikaruocean.glucose.ui.ticket.MealTimeDialog
-import com.hikaruocean.glucose.ui.ticket.formatDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

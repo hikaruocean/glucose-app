@@ -65,15 +65,6 @@ object GColors {
     val ThumbBorder = Color(0x1A000000)         // rgba(0,0,0,.10)
 }
 
-/** 卡片陰影：0 10px 30px rgba(214,106,150,.11) */
-object GShadows {
-    val Card = androidx.compose.ui.graphics.Shadow(
-        color = GColors.Shadow,
-        blurRadius = 15.dp,
-        offset = androidx.compose.ui.unit.Offset(0.dp, 5.dp),
-    )
-}
-
 /** 全 app 共用圓角（對應 CSS 的 radius） */
 object GRadii {
     val Card = RoundedCornerShape(24.dp)       // .card radius:24

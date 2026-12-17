@@ -47,10 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -629,7 +630,7 @@ private fun PhotoAddTile(
         modifier = modifier
             .aspectRatio(1f)
             .background(GColors.PhotoAddBg, GRadii.Photo)
-            .dashedBorder(2.dp, GColors.PhotoAddBorder, GRadii.Photo)
+            .dashedBorder(2.dp, GColors.PhotoAddBorder, 16.dp) // 對應 GRadii.Photo 的 16dp
             .clickable(enabled = !uploading, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -655,32 +656,31 @@ private fun PhotoAddTile(
 private fun Modifier.dashedBorder(
     width: Dp,
     color: Color,
-    shape: androidx.compose.ui.graphics.Shape,
-): Modifier = this.drawWithCache {
-    val radiusPx = when (shape) {
-        is RoundedCornerShape -> shape.topStart.toPx()
-        else -> 0f
-    }
+    cornerRadius: Dp,
+): Modifier = drawBehind {
+    val strokeColor = android.graphics.Color.argb(
+        (color.alpha * 255).toInt(),
+        (color.red * 255).toInt(),
+        (color.green * 255).toInt(),
+        (color.blue * 255).toInt(),
+    )
     val paint = Paint().apply {
+        isAntiAlias = true
         style = Paint.Style.STROKE
         strokeWidth = width.toPx()
-        argb = android.graphics.Color.argb(
-            (color.alpha * 255).toInt(),
-            (color.red * 255).toInt(),
-            (color.green * 255).toInt(),
-            (color.blue * 255).toInt(),
-        )
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+        this.color = strokeColor
+        pathEffect = android.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
     }
     val inset = width.toPx() / 2f
-    onDrawBehind {
-        nativeCanvas.drawRoundRect(
+    val radiusPx = cornerRadius.toPx()
+    drawIntoCanvas { canvas ->
+        canvas.nativeCanvas.drawRoundRect(
             inset,
             inset,
             size.width - inset,
             size.height - inset,
-            (radiusPx - inset).coerceAtLeast(0f),
-            (radiusPx - inset).coerceAtLeast(0f),
+            radiusPx,
+            radiusPx,
             paint,
         )
     }

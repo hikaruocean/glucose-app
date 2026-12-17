@@ -72,7 +72,6 @@ class MainActivity : ComponentActivity() {
                     } else {
                         WeeklyScreen(
                             viewModel = weeklyViewModel,
-                            onBack = { tab = 0 },
                             onBackfill = { meal, date ->
                                 ticketViewModel.prepareBackfill(meal, date)
                                 tab = 0
