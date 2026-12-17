@@ -220,7 +220,7 @@ fun TicketScreen(viewModel: TicketViewModel, onOpenWeekly: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "$dateText的${MealCatalog.label(dup.meal)}已經有紀錄（${dup.glucose} mg/dL）。",
+                            "${dateText}的${MealCatalog.label(dup.meal)}已經有紀錄（${dup.glucose} mg/dL）。",
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f),
