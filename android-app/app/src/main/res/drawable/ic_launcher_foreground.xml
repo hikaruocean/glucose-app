@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 血滴造型，置於 adaptive icon 安全區內 -->
+    <path
+        android:fillColor="#F27BAE"
+        android:pathData="M54,28 C54,28 35,51 35,65 a19,19 0 0 0 38,0 C73,51 54,28 54,28 Z" />
+    <path
+        android:fillColor="#FFD9E6"
+        android:pathData="M46,62 a8,8 0 0 0 4,10 a10,10 0 0 1 -8,-10 Z" />
+</vector>
