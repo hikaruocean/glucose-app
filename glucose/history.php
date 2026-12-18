@@ -104,25 +104,32 @@ g_page_start('本週', 'history', 'history');
                         <?php if ($record !== null): ?>
                             <?php
                             $mealShort = g_short_time($record['meal_time']);
-                            $measureDate = substr((string)$record['measurement_time'], 0, 10);
-                            $measureShort = $measureDate === $day
-                                ? g_short_time($record['measurement_time'])
-                                : g_short_datetime($record['measurement_time']);
-                            $interval = $meal === 'fasting' ? null : g_interval_compact((string)$record['meal_time'], (string)$record['measurement_time']);
+                            $readings = g_record_readings($record);
                             $photoCount = count($record['photos'] ?? []);
                             $timeWord = g_meal_time_word($meal);
+                            $cellCaption = substr($day, 5, 2) . '/' . substr($day, 8, 2) . ' ' . $label . ' · ' . g_readings_summary($record);
                             ?>
                             <div class="cell-inner">
                                 <a class="cell-main" href="record.php?id=<?= g_h($record['id']) ?>" aria-label="編輯 <?= g_h(substr($day, 5)) ?> <?= g_h($label) ?> 紀錄">
-                                    <span class="cell-glucose"><?= (int)$record['glucose'] ?><small>mg/dL</small></span>
+                                    <?php foreach ($readings as $reading): ?>
+                                        <span class="cell-glucose"><span class="cell-timing"><?= g_h(g_timing_short_label((string)$reading['type'])) ?></span><?= (int)$reading['glucose'] ?><small>mg/dL</small></span>
+                                    <?php endforeach; ?>
                                     <span class="cell-meal-time"><?= g_h($timeWord) ?> <?= g_h($mealShort) ?></span>
-                                    <span class="cell-measure">測 <?= g_h($measureShort) ?></span>
-                                    <?php if ($interval !== null): ?>
-                                        <span class="cell-interval">餐後 <?= g_h($interval) ?></span>
-                                    <?php endif; ?>
+                                    <?php foreach ($readings as $reading): ?>
+                                        <?php
+                                        $measureTime = (string)($reading['measurement_time'] ?? '');
+                                        $measureShort = substr($measureTime, 0, 10) === $day
+                                            ? g_short_time($measureTime)
+                                            : g_short_datetime($measureTime);
+                                        $interval = $meal === 'fasting' || $measureTime === ''
+                                            ? null
+                                            : g_interval_compact((string)$record['meal_time'], $measureTime);
+                                        ?>
+                                        <span class="cell-measure">測 <?= g_h($measureShort) ?><?php if ($interval !== null): ?> · 餐後<?= g_h($interval) ?><?php endif; ?></span>
+                                    <?php endforeach; ?>
                                 </a>
                                 <?php if ($photoCount > 0): ?>
-                                    <button type="button" class="cell-thumb" data-record-id="<?= g_h($record['id']) ?>" data-index="0" data-caption="<?= g_h(substr($day, 5, 2) . '/' . substr($day, 8, 2) . ' ' . $label . ' · ' . (int)$record['glucose'] . ' mg/dL') ?>" aria-label="看 <?= g_h($label) ?> 的照片">
+                                    <button type="button" class="cell-thumb" data-record-id="<?= g_h($record['id']) ?>" data-index="0" data-caption="<?= g_h($cellCaption) ?>" aria-label="看 <?= g_h($label) ?> 的照片">
                                         <img src="<?= g_h(g_photo_url($record['photos'][0], 'thumb')) ?>" alt="" loading="lazy" decoding="async">
                                         <?php if ($photoCount > 1): ?><span class="thumb-count">+<?= $photoCount - 1 ?></span><?php endif; ?>
                                     </button>
@@ -146,15 +153,28 @@ g_page_start('本週', 'history', 'history');
 
     <div class="stats-head">本週統計</div>
     <div class="week-stats">
-        <?php foreach (g_meals() as $meal => $label): $stat = $stats[$meal] ?? null; ?>
+        <?php foreach (g_meals() as $meal => $label): ?>
             <div class="stat-card">
                 <div class="stat-name"><?= $mealEmoji[$meal] ?> <?= g_h($label) ?></div>
-                <?php if ($stat !== null): ?>
+                <?php $mealStats = $stats[$meal] ?? []; $hasAnyStat = false; foreach ($mealStats as $typeStat) { if ($typeStat !== null) { $hasAnyStat = true; break; } } ?>
+                <?php if (!$hasAnyStat): ?>
+                    <div class="stat-none">尚無資料</div>
+                <?php elseif ($meal === 'fasting'): ?>
+                    <?php $stat = $mealStats['fasting']; ?>
                     <div class="stat-avg"><?= (int)$stat['avg'] ?><small>mg/dL</small></div>
                     <div class="stat-minmax">最高 <?= (int)$stat['max'] ?> · 最低 <?= (int)$stat['min'] ?></div>
                     <div class="stat-count"><?= (int)$stat['count'] ?> 筆</div>
                 <?php else: ?>
-                    <div class="stat-none">尚無資料</div>
+                    <?php foreach (['1h', '2h'] as $type): $stat = $mealStats[$type] ?? null; ?>
+                        <?php if ($stat !== null): ?>
+                            <div class="stat-reading">
+                                <span class="stat-reading-label"><?= g_h(g_timing_label($type)) ?></span>
+                                <span class="stat-avg"><?= (int)$stat['avg'] ?><small>mg/dL</small></span>
+                                <span class="stat-minmax">最高 <?= (int)$stat['max'] ?> · 最低 <?= (int)$stat['min'] ?></span>
+                                <span class="stat-count"><?= (int)$stat['count'] ?> 筆</span>
+                            </div>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
                 <?php endif; ?>
             </div>
         <?php endforeach; ?>

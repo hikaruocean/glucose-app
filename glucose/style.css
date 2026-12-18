@@ -430,6 +430,23 @@ body.no-scroll {
     box-shadow: 0 7px 16px rgba(228, 92, 152, .3);
 }
 
+.timing-choice {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.timing-option {
+    padding: 10px 5px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+#timing-field[hidden] {
+    display: none !important;
+}
+
 .glucose-input {
     display: flex;
     align-items: baseline;
@@ -826,6 +843,41 @@ select:focus-visible {
     margin-bottom: 18px;
 }
 
+.glucose-block {
+    margin-top: 19px;
+    padding: 13px 12px 4px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: #fff9fc;
+}
+
+.glucose-block[hidden] {
+    display: none !important;
+}
+
+.glucose-block.is-focused {
+    border-color: var(--pink);
+    box-shadow: 0 0 0 4px rgba(242, 123, 174, .14);
+}
+
+.glucose-block > .field-label {
+    color: var(--pink-deep);
+    font-size: 13px;
+}
+
+.glucose-block .field {
+    margin-top: 12px;
+}
+
+.glucose-block .hint {
+    margin-top: 2px;
+}
+
+.interval-hint {
+    color: var(--lavender);
+    font-weight: 700;
+}
+
 .section-head {
     display: flex;
     align-items: center;
@@ -1057,12 +1109,30 @@ select:focus-visible {
     letter-spacing: -.02em;
 }
 
+.cell-glucose {
+    margin-bottom: 2px;
+}
+
 .cell-glucose small {
     margin-left: 1px;
     color: var(--muted);
     font-size: 8px;
     font-weight: 700;
     letter-spacing: 0;
+}
+
+.cell-timing {
+    display: inline-block;
+    margin-right: 4px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--lavender-soft);
+    color: #6a4bc0;
+    font-size: 8px;
+    font-weight: 900;
+    letter-spacing: .02em;
+    vertical-align: middle;
+    white-space: nowrap;
 }
 
 .cell-meal-time,
@@ -1199,6 +1269,28 @@ select:focus-visible {
     padding: 9px 0;
     color: #c3a9b6;
     font-size: 10px;
+}
+
+.stat-reading {
+    padding: 7px 0 5px;
+    border-top: 1px dashed var(--line);
+}
+
+.stat-reading:first-of-type {
+    border-top: 0;
+    padding-top: 3px;
+}
+
+.stat-reading-label {
+    display: block;
+    color: #6a4bc0;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: .06em;
+}
+
+.stat-reading .stat-avg {
+    margin: 1px 0;
 }
 
 /* ---------- Lightbox / Dialog / Toast ---------- */

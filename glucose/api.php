@@ -304,8 +304,18 @@ function g_api_submit(): void
     if ($glucose === null) {
         g_fail('血糖值請填 ' . G_GLUCOSE_HARD_MIN . '–' . G_GLUCOSE_HARD_MAX . ' 的整數', 400);
     }
+    $isFasting = $meal === 'fasting';
+    $timing = '1h';
+    if ($isFasting) {
+        $timing = 'fasting';
+    } elseif (isset($req['timing'])) {
+        $timing = (string)$req['timing'];
+        if (!in_array($timing, ['1h', '2h'], true)) {
+            g_fail('請選擇餐後1小時或餐後2小時', 400);
+        }
+    }
 
-    $result = g_mutate_data(function (array &$data) use ($ticketId, $meal, $glucose): array {
+    $result = g_mutate_data(function (array &$data) use ($ticketId, $meal, $glucose, $timing, $isFasting): array {
         $pending = g_normalize_pending($data['pending'] ?? null);
         if ($pending === null || $pending['id'] !== $ticketId) {
             throw new ApiException('這張 ticket 已失效，請重新整理頁面', 409, 'stale');
@@ -316,13 +326,26 @@ function g_api_submit(): void
 
         $conflict = g_find_record_by_date_meal($data, $date, $meal);
         if ($conflict !== null) {
+            // ticket 只建立第一筆讀數；同餐已有紀錄時一律導向編輯頁補另一欄。
+            $focus = '';
+            $message = '這天的' . g_meal_label($meal) . '已經有紀錄了，請直接編輯那一筆。';
+            if (!$isFasting) {
+                $hasSlot = g_record_reading_by_type($conflict, $timing) !== null;
+                $otherTiming = $timing === '1h' ? '2h' : '1h';
+                $focus = $timing;
+                $message = $hasSlot
+                    ? '這天的' . g_meal_label($meal) . g_timing_label($timing) . '已經有紀錄了，請到編輯頁修改，或補上' . g_timing_label($otherTiming) . '。'
+                    : '這天的' . g_meal_label($meal) . '已經有紀錄了，請到編輯頁補上' . g_timing_label($timing) . '的血糖。';
+            }
             throw new ApiException(
-                '這天的' . g_meal_label($meal) . '已經有紀錄了，請直接編輯那一筆。',
+                $message,
                 409,
                 'duplicate',
                 [
                     'record_id' => $conflict['id'],
-                    'edit_url' => 'record.php?id=' . rawurlencode($conflict['id']),
+                    'edit_url' => 'record.php?id=' . rawurlencode($conflict['id']) . ($focus !== '' ? '&focus=' . rawurlencode($focus) : ''),
+                    'timing' => $timing,
+                    'focus' => $focus,
                 ]
             );
         }
@@ -330,13 +353,23 @@ function g_api_submit(): void
         $record = [
             'id' => g_new_id(),
             'meal' => $meal,
-            'glucose' => $glucose,
             'meal_time' => $mealTime,
-            'measurement_time' => $now,
             'photos' => $pending['photos'],
             'created_at' => $now,
             'updated_at' => $now,
         ];
+        if ($isFasting) {
+            $record['glucose'] = $glucose;
+            $record['measurement_time'] = $now;
+        } else {
+            $record['glucose_1h'] = $timing === '1h' ? $glucose : null;
+            $record['measurement_time_1h'] = $timing === '1h' ? $now : null;
+            $record['glucose_2h'] = $timing === '2h' ? $glucose : null;
+            $record['measurement_time_2h'] = $timing === '2h' ? $now : null;
+            // 鏡像欄位：第一筆讀數，供舊格式消費端使用。
+            $record['glucose'] = $glucose;
+            $record['measurement_time'] = $now;
+        }
         $data['records'][] = $record;
         $data['pending'] = null;
 

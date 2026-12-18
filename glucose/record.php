@@ -42,6 +42,12 @@ $form = [
     'meal_time' => '',
     'measure_date' => '',
     'measure_time' => '',
+    'glucose_1h' => '',
+    'measure_1h_date' => '',
+    'measure_1h_time' => '',
+    'glucose_2h' => '',
+    'measure_2h_date' => '',
+    'measure_2h_time' => '',
 ];
 
 try {
@@ -62,9 +68,19 @@ if ($isEdit) {
     $recordId = (string)$record['id'];
     $photos = is_array($record['photos'] ?? null) ? $record['photos'] : [];
     $form['meal'] = (string)($record['meal'] ?? '');
-    $form['glucose'] = (string)($record['glucose'] ?? '');
     [$form['meal_date'], $form['meal_time']] = g_split_dt((string)$record['meal_time']);
-    [$form['measure_date'], $form['measure_time']] = g_split_dt((string)$record['measurement_time']);
+    $byType = g_readings_by_type(g_record_readings($record));
+    if (isset($byType['fasting'])) {
+        $form['glucose'] = (string)$byType['fasting']['glucose'];
+        [$form['measure_date'], $form['measure_time']] = g_split_dt((string)($byType['fasting']['measurement_time'] ?? ''));
+    }
+    foreach (['1h', '2h'] as $type) {
+        if (!isset($byType[$type])) {
+            continue;
+        }
+        $form['glucose_' . $type] = (string)$byType[$type]['glucose'];
+        [$form['measure_' . $type . '_date'], $form['measure_' . $type . '_time']] = g_split_dt((string)($byType[$type]['measurement_time'] ?? ''));
+    }
     if (isset($_GET['saved'])) {
         $notice = isset($_GET['new']) ? '已建立 ♡ 現在可以加照片了。' : '已儲存 ♡';
     } elseif (isset($_GET['existing'])) {
@@ -128,34 +144,81 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             'meal_time' => (string)($_POST['meal_time'] ?? ''),
             'measure_date' => (string)($_POST['measure_date'] ?? ''),
             'measure_time' => (string)($_POST['measure_time'] ?? ''),
+            'glucose_1h' => trim((string)($_POST['glucose_1h'] ?? '')),
+            'measure_1h_date' => (string)($_POST['measure_1h_date'] ?? ''),
+            'measure_1h_time' => (string)($_POST['measure_1h_time'] ?? ''),
+            'glucose_2h' => trim((string)($_POST['glucose_2h'] ?? '')),
+            'measure_2h_date' => (string)($_POST['measure_2h_date'] ?? ''),
+            'measure_2h_time' => (string)($_POST['measure_2h_time'] ?? ''),
         ];
 
-        $glucose = g_validate_glucose($form['glucose']);
         $mealTime = g_combine_datetime($form['meal_date'], $form['meal_time']);
-        $measureTime = g_combine_datetime($form['measure_date'], $form['measure_time']);
-
+        $isFasting = $form['meal'] === 'fasting';
+        // 空腹讀數與餐後讀數（以 type 為鍵）分開驗證；餐後欄位各自選填，至少一欄有值即可。
+        $fastingGlucose = null;
+        $fastingMeasureTime = null;
+        $slots = [];
         if (!array_key_exists($form['meal'], g_meals())) {
             $errors[] = '請選擇' . implode('、', array_values(g_meals())) . '。';
         }
-        if ($glucose === null) {
-            $errors[] = '血糖值請填 ' . G_GLUCOSE_HARD_MIN . '–' . G_GLUCOSE_HARD_MAX . ' 的整數。';
+        if ($isFasting) {
+            $fastingGlucose = g_validate_glucose($form['glucose']);
+            $fastingMeasureTime = g_combine_datetime($form['measure_date'], $form['measure_time']);
+            if ($fastingGlucose === null) {
+                $errors[] = '空腹血糖值請填 ' . G_GLUCOSE_HARD_MIN . '–' . G_GLUCOSE_HARD_MAX . ' 的整數。';
+            }
+            if ($fastingMeasureTime === null) {
+                $errors[] = '測量日期與時間請填完整。';
+            }
+        } elseif (array_key_exists($form['meal'], g_meals())) {
+            $filledCount = 0;
+            foreach (['1h', '2h'] as $type) {
+                $raw = $form['glucose_' . $type];
+                $slot = ['glucose' => null, 'measurement_time' => null];
+                if ($raw !== '') {
+                    $filledCount++;
+                    $slot['glucose'] = g_validate_glucose($raw);
+                    if ($slot['glucose'] === null) {
+                        $errors[] = g_timing_label($type) . '血糖值請填 ' . G_GLUCOSE_HARD_MIN . '–' . G_GLUCOSE_HARD_MAX . ' 的整數。';
+                    }
+                    $slot['measurement_time'] = g_combine_datetime($form['measure_' . $type . '_date'], $form['measure_' . $type . '_time']);
+                    if ($slot['measurement_time'] === null) {
+                        $errors[] = g_timing_label($type) . '的測量日期與時間請填完整。';
+                    }
+                }
+                $slots[$type] = $slot;
+            }
+            if ($filledCount === 0) {
+                $errors[] = '餐後1小時或餐後2小時至少填一筆血糖。';
+            }
         }
         if ($mealTime === null) {
             $errors[] = '用餐日期與時間請填完整。';
         }
-        if ($measureTime === null) {
-            $errors[] = '測量日期與時間請填完整。';
-        }
-        if ($form['meal_date'] > $today || $form['measure_date'] > $today) {
+        if ($form['meal_date'] > $today) {
             $errors[] = '日期不能是未來。';
+        }
+        if ($isFasting && $form['measure_date'] > $today) {
+            $errors[] = '日期不能是未來。';
+        }
+        if (!$isFasting) {
+            foreach (['1h', '2h'] as $type) {
+                if (($slots[$type]['glucose'] ?? null) !== null && $form['measure_' . $type . '_date'] > $today) {
+                    $errors[] = '日期不能是未來。';
+                    break;
+                }
+            }
         }
         if (!$isEdit && $mealTime !== null && strtotime($mealTime) > time()) {
             $errors[] = '不能補登還沒發生的時間。';
         }
 
-        if (!$errors && $glucose !== null && $mealTime !== null && $measureTime !== null) {
+        $readingsReady = $isFasting
+            ? ($fastingGlucose !== null && $fastingMeasureTime !== null)
+            : (isset($slots['1h'], $slots['2h']) && ($slots['1h']['glucose'] !== null || $slots['2h']['glucose'] !== null));
+        if (!$errors && $readingsReady && $mealTime !== null) {
             try {
-                $newId = g_mutate_data(function (array &$data) use ($isEdit, $recordId, $form, $glucose, $mealTime, $measureTime): string {
+                $newId = g_mutate_data(function (array &$data) use ($isEdit, $recordId, $form, $mealTime, $isFasting, $fastingGlucose, $fastingMeasureTime, $slots): string {
                     $excludeId = $isEdit ? $recordId : null;
                     $conflict = g_find_record_by_date_meal($data, substr($mealTime, 0, 10), $form['meal'], $excludeId);
                     if ($conflict !== null) {
@@ -167,31 +230,41 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         );
                     }
                     $now = g_now();
+                    $applyReadings = function (array $item) use ($form, $isFasting, $fastingGlucose, $fastingMeasureTime, $slots, $mealTime, $now): array {
+                        $item['meal'] = $form['meal'];
+                        $item['meal_time'] = $mealTime;
+                        if ($isFasting) {
+                            $item['glucose'] = $fastingGlucose;
+                            $item['measurement_time'] = $fastingMeasureTime;
+                            unset($item['glucose_1h'], $item['measurement_time_1h'], $item['glucose_2h'], $item['measurement_time_2h']);
+                        } else {
+                            foreach (['1h', '2h'] as $type) {
+                                $item['glucose_' . $type] = $slots[$type]['glucose'];
+                                $item['measurement_time_' . $type] = $slots[$type]['measurement_time'];
+                            }
+                            // 鏡像欄位：第一筆有填的讀數，供舊格式消費端使用。
+                            $primaryType = $slots['1h']['glucose'] !== null ? '1h' : '2h';
+                            $item['glucose'] = $slots[$primaryType]['glucose'];
+                            $item['measurement_time'] = $slots[$primaryType]['measurement_time'];
+                        }
+                        $item['updated_at'] = $now;
+                        return $item;
+                    };
                     if ($isEdit) {
                         foreach ($data['records'] as $i => $item) {
                             if (($item['id'] ?? '') !== $recordId) {
                                 continue;
                             }
-                            $item['meal'] = $form['meal'];
-                            $item['glucose'] = $glucose;
-                            $item['meal_time'] = $mealTime;
-                            $item['measurement_time'] = $measureTime;
-                            $item['updated_at'] = $now;
-                            $data['records'][$i] = $item;
+                            $data['records'][$i] = $applyReadings($item);
                             return $recordId;
                         }
                         throw new ApiException('這筆紀錄已經不存在了。', 404, 'not_found');
                     }
-                    $new = [
+                    $new = $applyReadings([
                         'id' => g_new_id(),
-                        'meal' => $form['meal'],
-                        'glucose' => $glucose,
-                        'meal_time' => $mealTime,
-                        'measurement_time' => $measureTime,
                         'photos' => [],
                         'created_at' => $now,
-                        'updated_at' => $now,
-                    ];
+                    ]);
                     $data['records'][] = $new;
                     return (string)$new['id'];
                 });
@@ -215,6 +288,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $pageTitle = $isEdit ? '編輯紀錄' : '補登紀錄';
 $backWeek = g_week_url(g_valid_date($form['meal_date']) ? $form['meal_date'] : $today);
 $mealTimeLabel = g_meal_time_label($form['meal']);
+$isFastingForm = $form['meal'] === 'fasting';
 
 g_page_start($pageTitle, 'history', 'record', ['record_id' => $recordId]);
 ?>
@@ -257,14 +331,6 @@ g_page_start($pageTitle, 'history', 'record', ['record_id' => $recordId]);
         </div>
 
         <div class="field">
-            <label class="field-label" for="glucose">血糖值</label>
-            <div class="glucose-input">
-                <input id="glucose" name="glucose" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="<?= g_h($form['glucose']) ?>" placeholder="120" required>
-                <span class="unit">mg/dL</span>
-            </div>
-        </div>
-
-        <div class="field">
             <span class="field-label" id="record-meal-time-label"><?= g_h($mealTimeLabel) ?></span>
             <div class="datetime-row">
                 <input type="date" name="meal_date" value="<?= g_h($form['meal_date']) ?>" max="<?= g_h($today) ?>" required aria-label="<?= g_h(str_replace('時間', '日期', $mealTimeLabel)) ?>">
@@ -272,13 +338,45 @@ g_page_start($pageTitle, 'history', 'record', ['record_id' => $recordId]);
             </div>
         </div>
 
-        <div class="field">
-            <span class="field-label">測量時間</span>
-            <div class="datetime-row">
-                <input type="date" name="measure_date" value="<?= g_h($form['measure_date']) ?>" max="<?= g_h($today) ?>" required aria-label="測量日期">
-                <input type="time" name="measure_time" value="<?= g_h($form['measure_time']) ?>" required aria-label="測量時間">
+        <div class="glucose-block" data-glucose-block="fasting" data-label="空腹血糖"<?= $isFastingForm ? '' : ' hidden' ?>>
+            <span class="field-label">空腹血糖</span>
+            <div class="field">
+                <label class="field-label" for="glucose">血糖值</label>
+                <div class="glucose-input">
+                    <input id="glucose" name="glucose" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="<?= g_h($form['glucose']) ?>" placeholder="95" required<?= $isFastingForm ? '' : ' disabled' ?>>
+                    <span class="unit">mg/dL</span>
+                </div>
+            </div>
+            <div class="field">
+                <span class="field-label">測量時間</span>
+                <div class="datetime-row">
+                    <input type="date" name="measure_date" value="<?= g_h($form['measure_date']) ?>" max="<?= g_h($today) ?>" required<?= $isFastingForm ? '' : ' disabled' ?> aria-label="測量日期">
+                    <input type="time" name="measure_time" value="<?= g_h($form['measure_time']) ?>" required<?= $isFastingForm ? '' : ' disabled' ?> aria-label="測量時間">
+                </div>
             </div>
         </div>
+
+        <?php foreach (['1h', '2h'] as $type): ?>
+        <div class="glucose-block" data-glucose-block="<?= g_h($type) ?>" data-label="<?= g_h(g_timing_label($type) . '血糖') ?>" id="reading-block-<?= g_h($type) ?>"<?= $isFastingForm ? ' hidden' : '' ?>>
+            <span class="field-label"><?= g_h(g_timing_label($type)) ?>血糖</span>
+            <p class="hint">這一欄可留空，1 小時與 2 小時至少填一筆。</p>
+            <div class="field">
+                <label class="field-label" for="glucose_<?= g_h($type) ?>">血糖值</label>
+                <div class="glucose-input">
+                    <input id="glucose_<?= g_h($type) ?>" name="glucose_<?= g_h($type) ?>" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="<?= g_h($form['glucose_' . $type]) ?>" placeholder="120"<?= $isFastingForm ? ' disabled' : '' ?>>
+                    <span class="unit">mg/dL</span>
+                </div>
+            </div>
+            <div class="field">
+                <span class="field-label">測量時間</span>
+                <div class="datetime-row">
+                    <input type="date" name="measure_<?= g_h($type) ?>_date" value="<?= g_h($form['measure_' . $type . '_date']) ?>" max="<?= g_h($today) ?>"<?= $isFastingForm ? ' disabled' : '' ?> aria-label="<?= g_h(g_timing_label($type)) ?>測量日期">
+                    <input type="time" name="measure_<?= g_h($type) ?>_time" value="<?= g_h($form['measure_' . $type . '_time']) ?>"<?= $isFastingForm ? ' disabled' : '' ?> aria-label="<?= g_h(g_timing_label($type)) ?>測量時間">
+                </div>
+                <p class="hint interval-hint" data-interval-for="<?= g_h($type) ?>" hidden></p>
+            </div>
+        </div>
+        <?php endforeach; ?>
 
         <button class="btn-primary" type="submit">儲存紀錄 ♡</button>
     </form>

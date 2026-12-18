@@ -14,7 +14,7 @@
 
 ## 🌐 Web 版（`glucose/`）
 
-PHP 版，資料存在 `private/glucose/`（已在 `.gitignore`，永不進版控）。本機跑法範例：
+PHP 版，資料存在 `private/glucose/`（已在 `.gitignore`，永不進版控）。餐後血糖可分別記錄餐後 1 小時與 2 小時（同一餐兩欄各填其一或兩者皆填；空腹為單一數值），舊資料自動歸類為餐後 1 小時。本機跑法範例：
 
 ```bash
 php -S localhost:8080 -t glucose

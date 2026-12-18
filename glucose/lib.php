@@ -172,6 +172,109 @@ function g_meal_time_word(string $meal): string
     return $meal === 'fasting' ? '起床' : '用餐';
 }
 
+/**
+ * 讀數時距：空腹用 fasting，其餘餐別為餐後 1h／2h。
+ */
+function g_timing_types(string $meal): array
+{
+    return $meal === 'fasting' ? ['fasting'] : ['1h', '2h'];
+}
+
+function g_timing_label(string $type): string
+{
+    return match ($type) {
+        'fasting' => '空腹',
+        '1h' => '餐後1小時',
+        '2h' => '餐後2小時',
+        default => $type,
+    };
+}
+
+function g_timing_short_label(string $type): string
+{
+    return match ($type) {
+        'fasting' => '空腹',
+        '1h' => '1小時',
+        '2h' => '2小時',
+        default => $type,
+    };
+}
+
+/**
+ * 將一筆紀錄正規化成讀數清單：[{type, glucose, measurement_time}]。
+ * 空腹紀錄只有 fasting 一筆；非空腹優先使用 glucose_1h／glucose_2h，
+ * 舊紀錄（只有 glucose／measurement_time）一律歸類為餐後 1 小時。
+ */
+function g_record_readings(array $record): array
+{
+    $meal = (string)($record['meal'] ?? '');
+    if ($meal === 'fasting') {
+        $glucose = g_validate_glucose($record['glucose'] ?? null);
+        if ($glucose === null) {
+            return [];
+        }
+        $measureTime = $record['measurement_time'] ?? null;
+        return [[
+            'type' => 'fasting',
+            'glucose' => $glucose,
+            'measurement_time' => is_string($measureTime) && $measureTime !== '' ? $measureTime : null,
+        ]];
+    }
+
+    $readings = [];
+    foreach (['1h', '2h'] as $type) {
+        $glucose = g_validate_glucose($record['glucose_' . $type] ?? null);
+        if ($glucose === null) {
+            continue;
+        }
+        $measureTime = $record['measurement_time_' . $type] ?? null;
+        $readings[] = [
+            'type' => $type,
+            'glucose' => $glucose,
+            'measurement_time' => is_string($measureTime) && $measureTime !== '' ? $measureTime : null,
+        ];
+    }
+    if ($readings !== []) {
+        return $readings;
+    }
+
+    // 舊資料：只有單一 glucose／measurement_time，全部歸入餐後 1 小時。
+    $glucose = g_validate_glucose($record['glucose'] ?? null);
+    if ($glucose === null) {
+        return [];
+    }
+    $measureTime = $record['measurement_time'] ?? null;
+    return [[
+        'type' => '1h',
+        'glucose' => $glucose,
+        'measurement_time' => is_string($measureTime) && $measureTime !== '' ? $measureTime : null,
+    ]];
+}
+
+function g_readings_by_type(array $readings): array
+{
+    $byType = [];
+    foreach ($readings as $reading) {
+        $byType[(string)$reading['type']] = $reading;
+    }
+    return $byType;
+}
+
+function g_record_reading_by_type(array $record, string $type): ?array
+{
+    $byType = g_readings_by_type(g_record_readings($record));
+    return $byType[$type] ?? null;
+}
+
+function g_readings_summary(array $record): string
+{
+    $parts = [];
+    foreach (g_record_readings($record) as $reading) {
+        $parts[] = g_timing_label((string)$reading['type']) . ' ' . $reading['glucose'] . ' mg/dL';
+    }
+    return implode('、', $parts);
+}
+
 function g_valid_date(string $date): bool
 {
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
@@ -256,11 +359,23 @@ function g_records_for_date(array $data, string $date): array
     }
     $public = [];
     foreach ($out as $meal => $record) {
-        $public[$meal] = $record === null ? null : [
+        if ($record === null) {
+            $public[$meal] = null;
+            continue;
+        }
+        $readings = g_record_readings($record);
+        $byType = g_readings_by_type($readings);
+        $primary = $readings[0] ?? null;
+        $public[$meal] = [
             'id' => $record['id'],
-            'glucose' => (int)$record['glucose'],
+            'glucose' => $primary['glucose'] ?? null,
+            'glucose_1h' => $byType['1h']['glucose'] ?? null,
+            'glucose_2h' => $byType['2h']['glucose'] ?? null,
             'meal_time' => $record['meal_time'],
-            'measurement_time' => $record['measurement_time'],
+            'measurement_time' => $primary['measurement_time'] ?? ($record['measurement_time'] ?? null),
+            'measurement_time_1h' => $byType['1h']['measurement_time'] ?? null,
+            'measurement_time_2h' => $byType['2h']['measurement_time'] ?? null,
+            'readings' => $readings,
         ];
     }
     return $public;
@@ -359,13 +474,21 @@ function g_bootstrap_payload(array $data): array
 
 function g_record_public(array $record): array
 {
+    $readings = g_record_readings($record);
+    $byType = g_readings_by_type($readings);
+    $primary = $readings[0] ?? null;
     return [
         'id' => $record['id'],
         'meal' => $record['meal'],
         'meal_label' => g_meal_label($record['meal']),
-        'glucose' => (int)$record['glucose'],
+        'glucose' => $primary['glucose'] ?? null,
+        'glucose_1h' => $byType['1h']['glucose'] ?? null,
+        'glucose_2h' => $byType['2h']['glucose'] ?? null,
         'meal_time' => $record['meal_time'],
-        'measurement_time' => $record['measurement_time'],
+        'measurement_time' => $primary['measurement_time'] ?? ($record['measurement_time'] ?? null),
+        'measurement_time_1h' => $byType['1h']['measurement_time'] ?? null,
+        'measurement_time_2h' => $byType['2h']['measurement_time'] ?? null,
+        'readings' => $readings,
         'photos' => array_map('g_public_photo', $record['photos'] ?? []),
     ];
 }
@@ -402,29 +525,44 @@ function g_week_url(string $date): string
     return 'history.php?week=' . rawurlencode(g_week_start($date));
 }
 
+/**
+ * 回傳 [meal][type] → 統計或 null。空腹只有 fasting，其餘餐別分 1h／2h。
+ */
 function g_week_stats(array $records, string $start, string $end): array
 {
-    $values = array_fill_keys(array_keys(g_meals()), []);
+    $values = [];
+    foreach (g_meals() as $meal => $label) {
+        foreach (g_timing_types($meal) as $type) {
+            $values[$meal][$type] = [];
+        }
+    }
     foreach ($records as $record) {
         $date = g_record_date($record);
         $meal = $record['meal'] ?? '';
         if ($date < $start || $date > $end || !isset($values[$meal])) {
             continue;
         }
-        $values[$meal][] = (int)$record['glucose'];
+        foreach (g_record_readings($record) as $reading) {
+            $type = (string)$reading['type'];
+            if (isset($values[$meal][$type])) {
+                $values[$meal][$type][] = (int)$reading['glucose'];
+            }
+        }
     }
     $stats = [];
-    foreach ($values as $meal => $list) {
-        if (!$list) {
-            $stats[$meal] = null;
-            continue;
+    foreach ($values as $meal => $byTypeValues) {
+        foreach ($byTypeValues as $type => $list) {
+            if (!$list) {
+                $stats[$meal][$type] = null;
+                continue;
+            }
+            $stats[$meal][$type] = [
+                'avg' => (int)round(array_sum($list) / count($list)),
+                'max' => max($list),
+                'min' => min($list),
+                'count' => count($list),
+            ];
         }
-        $stats[$meal] = [
-            'avg' => (int)round(array_sum($list) / count($list)),
-            'max' => max($list),
-            'min' => min($list),
-            'count' => count($list),
-        ];
     }
     return $stats;
 }

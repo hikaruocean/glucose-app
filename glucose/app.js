@@ -53,6 +53,73 @@ function formatTime(value) {
     return value ? value.slice(11, 16) : '';
 }
 
+function timingLabel(type) {
+    if (type === 'fasting') return '空腹';
+    if (type === '1h') return '餐後1小時';
+    if (type === '2h') return '餐後2小時';
+    return '';
+}
+
+function timingBadge(type) {
+    if (type === 'fasting') return '空腹';
+    if (type === '1h') return '1h';
+    if (type === '2h') return '2h';
+    return '';
+}
+
+function getReadings(record, mealKey = '') {
+    if (!record) return [];
+    if (Array.isArray(record.readings) && record.readings.length) return record.readings;
+    const meal = mealKey || record.meal || '';
+    const out = [];
+    if (meal === 'fasting') {
+        if (record.glucose != null) {
+            out.push({ type: 'fasting', glucose: record.glucose, measurement_time: record.measurement_time || null });
+        }
+        return out;
+    }
+    if (record.glucose_1h != null) {
+        out.push({ type: '1h', glucose: record.glucose_1h, measurement_time: record.measurement_time_1h || null });
+    } else if (record.glucose_2h == null && record.glucose != null) {
+        // 舊格式資料一律歸類為餐後 1 小時。
+        out.push({ type: '1h', glucose: record.glucose, measurement_time: record.measurement_time || null });
+    }
+    if (record.glucose_2h != null) {
+        out.push({ type: '2h', glucose: record.glucose_2h, measurement_time: record.measurement_time_2h || null });
+    }
+    return out;
+}
+
+function readingsSummary(record, mealKey = '') {
+    return getReadings(record, mealKey)
+        .map(reading => `${timingLabel(reading.type)} ${reading.glucose} mg/dL`)
+        .join('、');
+}
+
+function parseServerTime(value) {
+    if (!value) return NaN;
+    return new Date(String(value).replace(' ', 'T')).getTime();
+}
+
+function suggestTiming(mealTime) {
+    const base = parseServerTime(mealTime);
+    if (!Number.isFinite(base)) return '1h';
+    const elapsedMinutes = (Date.now() - base) / 60000;
+    return elapsedMinutes >= 90 ? '2h' : '1h';
+}
+
+function intervalCompact(mealTime, measureTime) {
+    const a = parseServerTime(mealTime);
+    const b = parseServerTime(measureTime);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return '';
+    const minutes = Math.floor((b - a) / 60000);
+    if (minutes < 1) return '不到1分';
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    if (h > 0) return `${h}h${m > 0 ? String(m).padStart(2, '0') + 'm' : ''}`;
+    return `${m}m`;
+}
+
 const REMINDER_OFFSETS = [60, 120];
 
 function futureReminderOffsets(mealTime) {
@@ -383,6 +450,8 @@ const ticketState = {
     data: null,
     selectedMeal: null,
     glucose: '',
+    timing: '1h',
+    timingTouched: false,
     busy: false,
     uploading: false,
     oldAcknowledged: false,
@@ -396,6 +465,8 @@ async function initTicket() {
         ticketState.data = data;
         ticketState.selectedMeal = data.pending.meal;
         ticketState.glucose = '';
+        ticketState.timing = suggestTiming(data.pending.meal_time);
+        ticketState.timingTouched = false;
         ticketState.busy = false;
         ticketState.uploading = false;
         ticketState.oldAcknowledged = false;
@@ -418,9 +489,13 @@ function todayStripHtml(records) {
     const today = ticketState.data.today;
     const chips = MEALS.map(meal => {
         const record = records?.[meal.key];
-        if (record) {
+        const readings = getReadings(record, meal.key);
+        if (record && readings.length) {
+            const values = readings.map(reading => meal.key === 'fasting'
+                ? `<strong>${esc(reading.glucose)}</strong>`
+                : `<strong>${esc(timingBadge(reading.type))} ${esc(reading.glucose)}</strong>`).join('');
             return `<a class="today-chip has-record" href="record.php?id=${encodeURIComponent(record.id)}">
-                <span>${meal.label}</span><strong>${esc(record.glucose)}</strong>
+                <span>${meal.label}</span>${values}
             </a>`;
         }
         return `<span class="today-chip"><span>${meal.label}</span><strong>—</strong></span>`;
@@ -503,8 +578,16 @@ function renderTicket(options = {}) {
                 <div class="meal-choice" id="meal-choice">${mealButtons}</div>
             </div>
 
+            <div class="field" id="timing-field"${ticketState.selectedMeal === 'fasting' ? ' hidden' : ''}>
+                <span class="field-label">餐後多久量？</span>
+                <div class="timing-choice" id="timing-choice">
+                    <button type="button" class="meal-option timing-option${ticketState.timing === '1h' ? ' is-selected' : ''}" data-timing="1h"><span>餐後1小時</span></button>
+                    <button type="button" class="meal-option timing-option${ticketState.timing === '2h' ? ' is-selected' : ''}" data-timing="2h"><span>餐後2小時</span></button>
+                </div>
+            </div>
+
             <div class="field">
-                <label class="field-label" for="glucose">血糖值</label>
+                <label class="field-label" id="glucose-label" for="glucose">血糖值</label>
                 <div class="glucose-input">
                     <input id="glucose" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
                            value="${esc(ticketState.glucose)}" placeholder="120" aria-label="血糖值 mg/dL">
@@ -557,6 +640,20 @@ function updateTicketUI() {
         button.classList.toggle('is-selected', button.dataset.meal === meal);
     });
 
+    const timingField = $('#timing-field');
+    if (timingField) timingField.hidden = meal === 'fasting';
+    $$('.timing-option', $('#timing-choice') || document).forEach(button => {
+        button.classList.toggle('is-selected', button.dataset.timing === ticketState.timing);
+    });
+    const glucoseLabel = $('#glucose-label');
+    if (glucoseLabel) {
+        glucoseLabel.textContent = meal === 'fasting'
+            ? '空腹血糖值'
+            : meal
+                ? `${timingLabel(ticketState.timing)}血糖值`
+                : '血糖值';
+    }
+
     const noPhotoHint = $('#no-photo-hint');
     if (noPhotoHint) noPhotoHint.hidden = photos.length > 0;
 
@@ -566,9 +663,26 @@ function updateTicketUI() {
             const dateText = pending.meal_date === ticketState.data.today
                 ? '今天'
                 : formatDateLabel(pending.meal_date);
-            const editUrl = duplicate.edit_url || `record.php?id=${encodeURIComponent(duplicate.id || duplicate.record_id)}`;
-            const message = duplicate.error || `${dateText}的${mealLabel(meal)}已經有紀錄（${esc(duplicate.glucose ?? '')} mg/dL）。`;
-            hint.innerHTML = `${esc(message)} <a class="text-link" href="${esc(editUrl)}">去編輯那一筆 →</a>`;
+            let editUrl = duplicate.edit_url || `record.php?id=${encodeURIComponent(duplicate.id || duplicate.record_id)}`;
+            let linkText = '去編輯那一筆 →';
+            if (meal && meal !== 'fasting') {
+                const existingReadings = getReadings(duplicate, meal);
+                const hasSelected = existingReadings.some(reading => reading.type === ticketState.timing);
+                const otherTiming = ticketState.timing === '1h' ? '2h' : '1h';
+                const hasOther = existingReadings.some(reading => reading.type === otherTiming);
+                const focus = hasSelected && !hasOther ? otherTiming : ticketState.timing;
+                if (!duplicate.edit_url) {
+                    editUrl += `&focus=${encodeURIComponent(focus)}`;
+                }
+                linkText = hasOther && hasSelected
+                    ? '去編輯那一筆 →'
+                    : `去編輯補${timingLabel(focus)} →`;
+            }
+            const summary = readingsSummary(duplicate, meal);
+            const message = duplicate.error || (summary
+                ? `${dateText}的${mealLabel(meal)}已經有紀錄（${summary}）。`
+                : `${dateText}的${mealLabel(meal)}已經有紀錄。`);
+            hint.innerHTML = `${esc(message)} <a class="text-link" href="${esc(editUrl)}">${esc(linkText)}</a>`;
             hint.classList.add('is-visible');
         } else {
             hint.innerHTML = '';
@@ -615,6 +729,14 @@ function bindTicketEvents() {
 
     $$('.meal-option', $('#meal-choice') || document).forEach(button => {
         button.addEventListener('click', () => selectTicketMeal(button.dataset.meal));
+    });
+
+    $$('.timing-option', $('#timing-choice') || document).forEach(button => {
+        button.addEventListener('click', () => {
+            ticketState.timing = button.dataset.timing || '1h';
+            ticketState.timingTouched = true;
+            updateTicketUI();
+        });
     });
 
     const glucose = $('#glucose');
@@ -666,6 +788,9 @@ function bindTicketEvents() {
 function selectTicketMeal(meal) {
     if (!meal || ticketState.selectedMeal === meal) return;
     ticketState.selectedMeal = meal;
+    if (meal !== 'fasting' && !ticketState.timingTouched) {
+        ticketState.timing = suggestTiming(ticketState.data?.pending?.meal_time);
+    }
     ticketState.duplicateError = null;
     updateTicketUI();
     api('set_meal', { ticket_id: ticketState.data.pending.id, meal }).catch(error => {
@@ -691,6 +816,9 @@ async function saveTicketMealTime() {
         });
         ticketState.data = data;
         ticketState.selectedMeal = data.pending.meal || ticketState.selectedMeal;
+        if (!ticketState.timingTouched) {
+            ticketState.timing = suggestTiming(data.pending.meal_time);
+        }
         ticketState.oldAcknowledged = true;
         ticketState.duplicateError = null;
         renderTicket();
@@ -763,7 +891,8 @@ async function submitTicket() {
     }
     if (number < 20 || number > 600) {
         const word = number < 20 ? '偏低' : '偏高';
-        if (!confirm(`血糖值 ${number} ${word}（合理範圍 20–600），確定要儲存嗎？`)) return;
+        const label = meal === 'fasting' ? '空腹血糖值' : `${timingLabel(ticketState.timing)}血糖值`;
+        if (!confirm(`${label} ${number} ${word}（合理範圍 20–600），確定要儲存嗎？`)) return;
     }
     if (pending.photos.length === 0 && !confirm('這次沒有照片，時間會用現在時間，確定送出嗎？')) {
         return;
@@ -777,6 +906,7 @@ async function submitTicket() {
             ticket_id: pending.id,
             meal,
             glucose: number,
+            timing: meal === 'fasting' ? 'fasting' : ticketState.timing,
         });
         renderTicketSuccess(result);
     } catch (error) {
@@ -800,6 +930,11 @@ function renderTicketSuccess(result) {
     const root = $('#ticket-root');
     if (!root) return;
     const record = result.record;
+    const readings = getReadings(record, record.meal);
+    const readingRows = readings.map(reading => `<div class="summary-row"><span>${esc(timingLabel(reading.type))}血糖</span><strong>${esc(reading.glucose)} mg/dL</strong></div>`).join('');
+    const missingTiming = record.meal !== 'fasting'
+        ? ['1h', '2h'].find(type => !readings.some(reading => reading.type === type))
+        : null;
     const photos = record.photos || [];
     const photoStrip = photos.length ? `
         <div class="summary-photos">
@@ -813,13 +948,14 @@ function renderTicketSuccess(result) {
             <p class="success-sub">今天也辛苦了，記得喝水。</p>
             <div class="success-summary">
                 <div class="summary-row"><span>時段</span><strong>${esc(record.meal_label)}</strong></div>
-                <div class="summary-row"><span>血糖</span><strong>${esc(record.glucose)} mg/dL</strong></div>
+                ${readingRows || `<div class="summary-row"><span>血糖</span><strong>${esc(record.glucose)} mg/dL</strong></div>`}
                 <div class="summary-row"><span>${timeWord(record.meal)}時間</span><strong>${esc(formatShortDateTime(record.meal_time))}</strong></div>
                 <div class="summary-row"><span>測量時間</span><strong>${esc(formatShortDateTime(record.measurement_time))}</strong></div>
                 <div class="summary-row"><span>照片</span><strong>${photos.length} 張</strong></div>
                 ${photoStrip}
             </div>
             <div class="success-actions">
+                ${missingTiming ? `<a class="btn-secondary" href="record.php?id=${encodeURIComponent(record.id)}&focus=${encodeURIComponent(missingTiming)}">補上${esc(timingLabel(missingTiming))}血糖</a>` : ''}
                 <a class="btn-primary" href="${esc(result.history_url)}">看本週</a>
                 <button type="button" class="btn-secondary" id="record-again">再記一餐</button>
             </div>
@@ -840,6 +976,8 @@ async function discardPending(successMessage) {
         ticketState.data = data;
         ticketState.selectedMeal = data.pending.meal;
         ticketState.glucose = '';
+        ticketState.timing = suggestTiming(data.pending.meal_time);
+        ticketState.timingTouched = false;
         ticketState.duplicateError = null;
         ticketState.oldAcknowledged = false;
         renderTicket({ resetGlucose: true });
@@ -887,6 +1025,8 @@ function showOldTicketDialog() {
             ticketState.data = data;
             ticketState.selectedMeal = data.pending.meal;
             ticketState.glucose = '';
+            ticketState.timing = suggestTiming(data.pending.meal_time);
+            ticketState.timingTouched = false;
             ticketState.duplicateError = null;
             ticketState.oldAcknowledged = false;
             renderTicket({ resetGlucose: true });
@@ -905,6 +1045,60 @@ function showOldTicketDialog() {
 
 function initRecordPage() {
     const timeLabel = $('#record-meal-time-label');
+    const blocks = $$('[data-glucose-block]');
+    const slotConfigs = [
+        { name: 'glucose', label: '空腹血糖值', dateName: 'measure_date', timeName: 'measure_time' },
+        { name: 'glucose_1h', label: '餐後1小時血糖值', dateName: 'measure_1h_date', timeName: 'measure_1h_time', type: '1h', minutes: 60 },
+        { name: 'glucose_2h', label: '餐後2小時血糖值', dateName: 'measure_2h_date', timeName: 'measure_2h_time', type: '2h', minutes: 120 },
+    ];
+    const lastAutoMeasure = { '1h': '', '2h': '' };
+
+    function mealDateTimeValue() {
+        const date = $('input[name="meal_date"]')?.value || '';
+        const time = $('input[name="meal_time"]')?.value || '';
+        return date && time ? `${date}T${time}` : '';
+    }
+
+    function plusMinutesValue(value, minutes) {
+        const base = new Date(value).getTime();
+        if (!Number.isFinite(base)) return '';
+        const target = new Date(base + minutes * 60000);
+        const pad = n => String(n).padStart(2, '0');
+        return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+    }
+
+    function updateIntervals() {
+        const mealAt = mealDateTimeValue();
+        slotConfigs.filter(config => config.type).forEach(config => {
+            const hint = $(`[data-interval-for="${config.type}"]`);
+            if (!hint) return;
+            const date = $(`input[name="${config.dateName}"]`)?.value || '';
+            const time = $(`input[name="${config.timeName}"]`)?.value || '';
+            const interval = mealAt && date && time ? intervalCompact(mealAt, `${date}T${time}`) : '';
+            hint.hidden = !interval;
+            if (interval) hint.textContent = `距用餐時間 ${interval}`;
+        });
+    }
+
+    function syncAutoMeasure(forceType = '') {
+        const mealAt = mealDateTimeValue();
+        if (!mealAt) return;
+        slotConfigs.filter(config => config.type).forEach(config => {
+            const dateInput = $(`input[name="${config.dateName}"]`);
+            const timeInput = $(`input[name="${config.timeName}"]`);
+            if (!dateInput || !timeInput || dateInput.disabled) return;
+            const target = plusMinutesValue(mealAt, config.minutes);
+            if (!target) return;
+            const current = dateInput.value && timeInput.value ? `${dateInput.value}T${timeInput.value}` : '';
+            if (forceType === config.type || !current || current === lastAutoMeasure[config.type]) {
+                const [date, time] = target.split('T');
+                dateInput.value = date;
+                timeInput.value = time;
+                lastAutoMeasure[config.type] = target;
+            }
+        });
+        updateIntervals();
+    }
 
     function syncMealUI() {
         $$('.meal-option').forEach(label => {
@@ -918,38 +1112,89 @@ function initRecordPage() {
         const timeInput = $('input[name="meal_time"]');
         if (dateInput) dateInput.setAttribute('aria-label', meal === 'fasting' ? '起床日期' : '用餐日期');
         if (timeInput) timeInput.setAttribute('aria-label', meal === 'fasting' ? '起床時間' : '用餐時間');
+
+        const isFasting = meal === 'fasting';
+        blocks.forEach(block => {
+            const show = block.dataset.glucoseBlock === 'fasting' ? isFasting : !isFasting;
+            block.hidden = !show;
+            $$('input, select, textarea', block).forEach(input => {
+                input.disabled = !show;
+            });
+        });
+        syncAutoMeasure();
+        updateIntervals();
     }
 
     $$('.meal-option input').forEach(input => {
         input.addEventListener('change', syncMealUI);
     });
+
+    ['meal_date', 'meal_time'].forEach(name => {
+        const input = $(`input[name="${name}"]`);
+        input?.addEventListener('input', () => {
+            syncAutoMeasure();
+            updateIntervals();
+        });
+        input?.addEventListener('change', () => {
+            syncAutoMeasure();
+            updateIntervals();
+        });
+    });
+
+    slotConfigs.filter(config => config.type).forEach(config => {
+        const glucoseInput = $(`input[name="${config.name}"]`);
+        glucoseInput?.addEventListener('input', () => {
+            if (glucoseInput.value.trim() !== '') syncAutoMeasure(config.type);
+            updateIntervals();
+        });
+        [`input[name="${config.dateName}"]`, `input[name="${config.timeName}"]`].forEach(selector => {
+            $(selector)?.addEventListener('input', updateIntervals);
+            $(selector)?.addEventListener('change', updateIntervals);
+        });
+    });
+
     syncMealUI();
+
+    const focusType = new URLSearchParams(location.search).get('focus');
+    if (focusType === '1h' || focusType === '2h') {
+        const block = $(`[data-glucose-block="${focusType}"]`);
+        const input = $(`input[name="glucose_${focusType}"]`);
+        if (block && input && !input.disabled) {
+            block.classList.add('is-focused');
+            block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => input.focus({ preventScroll: true }), 350);
+        }
+    }
 
     const form = $('#record-form');
     form?.addEventListener('submit', event => {
-        const glucoseInput = form.querySelector('[name="glucose"]');
-        const glucose = Number(glucoseInput?.value || '');
-        if (glucose && (glucose < 20 || glucose > 600)) {
-            const word = glucose < 20 ? '偏低' : '偏高';
-            if (!confirm(`血糖值 ${glucose} ${word}（合理範圍 20–600），確定要儲存嗎？`)) {
-                event.preventDefault();
-                return;
-            }
-        }
+        let cancelled = false;
+        const meal = $('input[name="meal"]:checked')?.value || '';
+        const word = meal === 'fasting' ? '起床時間' : '用餐時間';
+        const mealAt = mealDateTimeValue();
 
-        const mealDate = form.querySelector('[name="meal_date"]')?.value || '';
-        const mealTime = form.querySelector('[name="meal_time"]')?.value || '';
-        const measureDate = form.querySelector('[name="measure_date"]')?.value || '';
-        const measureTime = form.querySelector('[name="measure_time"]')?.value || '';
-        if (mealDate && mealTime && measureDate && measureTime) {
-            const mealAt = `${mealDate}T${mealTime}`;
-            const measureAt = `${measureDate}T${measureTime}`;
-            const meal = $('input[name="meal"]:checked')?.value || '';
-            const word = meal === 'fasting' ? '起床時間' : '用餐時間';
-            if (measureAt < mealAt && !confirm(`測量時間早於${word}，確定要儲存嗎？`)) {
-                event.preventDefault();
+        slotConfigs.forEach(config => {
+            const input = form.querySelector(`[name="${config.name}"]`);
+            if (!input || input.disabled || input.value.trim() === '') return;
+            const glucose = Number(input.value);
+            if (glucose && (glucose < 20 || glucose > 600)) {
+                const warnWord = glucose < 20 ? '偏低' : '偏高';
+                if (!confirm(`${config.label} ${glucose} ${warnWord}（合理範圍 20–600），確定要儲存嗎？`)) {
+                    cancelled = true;
+                    return;
+                }
             }
-        }
+            const measureDate = form.querySelector(`[name="${config.dateName}"]`)?.value || '';
+            const measureTime = form.querySelector(`[name="${config.timeName}"]`)?.value || '';
+            if (mealAt && measureDate && measureTime) {
+                const measureAt = `${measureDate}T${measureTime}`;
+                if (measureAt < mealAt && !confirm(`${config.label}的測量時間早於${word}，確定要儲存嗎？`)) {
+                    cancelled = true;
+                }
+            }
+        });
+
+        if (cancelled) event.preventDefault();
     });
 
     $('#delete-form')?.addEventListener('submit', event => {
